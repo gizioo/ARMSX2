@@ -37,6 +37,9 @@ detect_compiler()
 # Include specific module
 include(BuildParameters)
 include(SearchForStuff)
+if(USE_LIBRASHADER)
+	include(Librashader)
+endif()
 
 # Must be done after SearchForStuff
 get_git_version_info()

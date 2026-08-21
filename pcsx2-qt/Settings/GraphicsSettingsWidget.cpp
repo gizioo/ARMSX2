@@ -2,9 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "GraphicsSettingsWidget.h"
+#include "ShaderParameterDialog.h"
+#include "QtProgressCallback.h"
 #include "QtUtils.h"
 #include "SettingWidgetBinder.h"
 #include "SettingsWindow.h"
+#include <QtWidgets/QFileDialog>
+#include <QtWidgets/QApplication>
 #include <QtWidgets/QMessageBox>
 
 #include "pcsx2/Host.h"
@@ -12,6 +16,12 @@
 #include "pcsx2/GS/GS.h"
 #include "pcsx2/GS/GSCapture.h"
 #include "pcsx2/GS/GSUtil.h"
+
+#include "common/FileSystem.h"
+#include "common/HTTPDownloader.h"
+#include "common/Path.h"
+
+#include <zip.h>
 
 struct RendererInfo
 {
@@ -228,6 +238,31 @@ GraphicsSettingsWidget::GraphicsSettingsWidget(SettingsWindow* settings_dialog, 
 
 	connect(m_post.shadeBoost, &QCheckBox::checkStateChanged, this, &GraphicsSettingsWidget::onShadeBoostChanged);
 	onShadeBoostChanged();
+
+	SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_post.shaderChainEnabled, "EmuCore/GS", "ShaderChainEnabled", false);
+	SettingWidgetBinder::BindWidgetToStringSetting(sif, m_post.shaderChainPreset, "EmuCore/GS", "ShaderChainPreset");
+
+	connect(m_post.shaderChainEnabled, &QCheckBox::checkStateChanged, this,
+		&GraphicsSettingsWidget::onShaderChainEnabledChanged);
+	connect(m_post.shaderChainBrowse, &QToolButton::clicked, this, [this]() {
+		const QString path = QFileDialog::getOpenFileName(QtUtils::GetRootWidget(this), tr("Select Shader Preset"),
+			QString::fromStdString(EmuFolders::Shaders), tr("RetroArch Shader Presets (*.slangp);;All Files (*.*)"));
+		if (path.isEmpty())
+			return;
+
+		// The binder listens on textChanged, which setText emits.
+		m_post.shaderChainPreset->setText(QDir::toNativeSeparators(path));
+	});
+	connect(m_post.shaderChainConfigure, &QPushButton::clicked, this, [this]() {
+		ShaderParameterDialog dialog(m_post.shaderChainPreset->text(), QtUtils::GetRootWidget(this));
+		dialog.exec();
+	});
+	// Configure also needs a preset, so re-gate on path edits too.
+	connect(m_post.shaderChainPreset, &QLineEdit::textChanged, this,
+		&GraphicsSettingsWidget::onShaderChainEnabledChanged);
+	connect(m_post.shaderChainDownload, &QPushButton::clicked, this,
+		&GraphicsSettingsWidget::onShaderChainDownloadClicked);
+	onShaderChainEnabledChanged();
 
 	//////////////////////////////////////////////////////////////////////////
 	// Advanced Settings
@@ -708,6 +743,18 @@ GraphicsSettingsWidget::GraphicsSettingsWidget(SettingsWindow* settings_dialog, 
 
 		dialog()->registerWidgetHelp(m_post.casSharpness, tr("Sharpness"), tr("50%"), tr("Determines the intensity the sharpening effect in CAS post-processing."));
 
+		dialog()->registerWidgetHelp(m_post.shaderChainEnabled, tr("Enable Shader Chain"), tr("Unchecked"),
+			tr("Applies a RetroArch (.slangp) shader chain to the final image. Requires a shader preset and the "
+			   "shader files it references. Vulkan, OpenGL and Metal renderers only."));
+
+		dialog()->registerWidgetHelp(m_post.shaderChainPreset, tr("Shader Preset"), tr("Empty"),
+			tr("Path to a .slangp preset. The shader files the preset references must be present alongside it, "
+			   "because presets refer to them by relative path -- a partial shader collection fails to load."));
+
+		dialog()->registerWidgetHelp(m_post.shaderChainConfigure, tr("Configure Parameters"), tr("N/A"),
+			tr("Adjusts the parameters the shader preset declares. Changes apply live while a game is "
+			   "running, and are not saved with the preset."));
+
 		dialog()->registerWidgetHelp(m_post.shadeBoost, tr("Shade Boost"), tr("Unchecked"),
 			tr("Enables saturation, contrast, and brightness to be adjusted. Values of brightness, saturation, and contrast are at default "
 			   "50."));
@@ -895,6 +942,144 @@ void GraphicsSettingsWidget::onShadeBoostChanged()
 	m_post.shadeBoostContrast->setEnabled(enabled);
 	m_post.shadeBoostGamma->setEnabled(enabled);
 	m_post.shadeBoostSaturation->setEnabled(enabled);
+}
+
+void GraphicsSettingsWidget::onShaderChainEnabledChanged()
+{
+	// getEffectiveBoolValue, not isChecked(): the box is tristate in a per-game dialog.
+	const bool enabled = dialog()->getEffectiveBoolValue("EmuCore/GS", "ShaderChainEnabled", false);
+	m_post.shaderChainPresetLabel->setEnabled(enabled);
+	m_post.shaderChainPreset->setEnabled(enabled);
+	m_post.shaderChainBrowse->setEnabled(enabled);
+	// Parameters can only be enumerated from an actual preset file.
+	m_post.shaderChainConfigure->setEnabled(enabled && !m_post.shaderChainPreset->text().isEmpty());
+}
+
+namespace
+{
+	// The artifact RetroArch's own "Update Slang Shaders" installs, so a user gets the same
+	// collection here that they would there. Not bundled: it is mixed-licence.
+	constexpr const char* SHADER_PACK_URL = "https://buildbot.libretro.com/assets/frontend/shaders_slang.zip";
+	constexpr const char* SHADER_PACK_DIR = "shaders_slang";
+
+	// A pack's directory structure is load-bearing -- every .slangp references its stages by
+	// relative path, and some escape their own folder -- so the tree is preserved rather than
+	// flattened. Hence a real zip-slip guard instead of reducing entries to a basename.
+	bool ExtractShaderPack(const std::vector<u8>& data, const std::string& dest, QString* error)
+	{
+		zip_error_t ze = {};
+		zip_source_t* zs = zip_source_buffer_create(data.data(), data.size(), 0, &ze);
+		zip_t* zf = zs ? zip_open_from_source(zs, ZIP_RDONLY, &ze) : nullptr;
+		if (!zf)
+		{
+			if (zs)
+				zip_source_free(zs);
+			*error = QCoreApplication::translate("GraphicsSettingsWidget", "The downloaded archive could not be opened.");
+			return false;
+		}
+
+		const s64 count = zip_get_num_entries(zf, 0);
+		for (s64 i = 0; i < count; i++)
+		{
+			const char* name = zip_get_name(zf, static_cast<zip_uint64_t>(i), 0);
+			if (!name || name[0] == 0)
+				continue;
+
+			const std::string_view rel(name);
+			if (rel.front() == '/' || rel.find("..") != std::string_view::npos)
+				continue;
+
+			const std::string target(Path::Combine(dest, rel));
+			if (rel.back() == '/')
+			{
+				FileSystem::CreateDirectoryPath(target.c_str(), true);
+				continue;
+			}
+
+			zip_file_t* zfile = zip_fopen_index(zf, static_cast<zip_uint64_t>(i), 0);
+			if (!zfile)
+				continue;
+
+			const std::string parent(Path::GetDirectory(target));
+			FileSystem::CreateDirectoryPath(parent.c_str(), true);
+			auto fp = FileSystem::OpenManagedCFile(target.c_str(), "wb");
+			if (fp)
+			{
+				char buf[65536];
+				zip_int64_t got;
+				while ((got = zip_fread(zfile, buf, sizeof(buf))) > 0)
+					std::fwrite(buf, 1, static_cast<size_t>(got), fp.get());
+			}
+			zip_fclose(zfile);
+		}
+
+		zip_close(zf);
+		return true;
+	}
+} // namespace
+
+void GraphicsSettingsWidget::onShaderChainDownloadClicked()
+{
+	const std::string dest(Path::Combine(EmuFolders::Shaders, SHADER_PACK_DIR));
+	if (QMessageBox::question(QtUtils::GetRootWidget(this), tr("Download Shaders"),
+			tr("Download the RetroArch slang shader collection (around 51 MB) to:\n\n%1\n\n"
+			   "This is the same collection RetroArch installs through its own updater. It is not "
+			   "bundled with ARMSX2 because it is a mixed-licence collection.")
+				.arg(QString::fromStdString(dest)),
+			QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) != QMessageBox::Yes)
+	{
+		return;
+	}
+
+	std::unique_ptr<HTTPDownloader> http = HTTPDownloader::Create(Host::GetHTTPUserAgent());
+	if (!http)
+	{
+		QMessageBox::critical(QtUtils::GetRootWidget(this), tr("Download Shaders"),
+			tr("Failed to create HTTP downloader."));
+		return;
+	}
+
+	QtModalProgressCallback progress(this);
+	progress.SetTitle(tr("Download Shaders").toUtf8().constData());
+	progress.SetStatusText(tr("Downloading shader collection...").toUtf8().constData());
+	progress.SetCancellable(true);
+
+	QString error;
+	std::optional<bool> result;
+	http->CreateRequest(SHADER_PACK_URL, [&](s32 status_code, const std::string&, std::vector<u8> data) {
+			if (status_code == HTTPDownloader::HTTP_STATUS_CANCELLED)
+				return;
+
+			if (status_code != HTTPDownloader::HTTP_STATUS_OK || data.empty())
+			{
+				error = tr("Download failed (HTTP %1).").arg(status_code);
+				result = false;
+				return;
+			}
+
+			progress.SetStatusText(tr("Extracting...").toUtf8().constData());
+			result = ExtractShaderPack(data, dest, &error); }, &progress);
+
+	// Blocking, as AutoUpdaterDialog does for the same reason: the progress dialog needs to
+	// pump events while the transfer runs.
+	while (http->HasAnyRequests())
+	{
+		QApplication::processEvents(QEventLoop::AllEvents, 10);
+		http->PollRequests();
+	}
+
+	if (!result.has_value())
+		return; // cancelled
+
+	if (!result.value())
+	{
+		QMessageBox::critical(QtUtils::GetRootWidget(this), tr("Download Shaders"), error);
+		return;
+	}
+
+	QMessageBox::information(QtUtils::GetRootWidget(this), tr("Download Shaders"),
+		tr("Shaders installed to:\n\n%1\n\nUse Browse to pick a .slangp preset.")
+			.arg(QString::fromStdString(dest)));
 }
 
 void GraphicsSettingsWidget::onTextureDumpChanged()

@@ -32,6 +32,9 @@ if(NOT APPLE)
 	option(USE_OPENGL "Enable OpenGL GS renderer" ON)
 endif()
 option(USE_VULKAN "Enable Vulkan GS renderer" ON)
+# RetroArch (.slangp) shader chains. Needs a Rust toolchain to build librashader; without
+# one the feature simply compiles out, so leaving this ON costs a cargo-less build nothing.
+option(USE_LIBRASHADER "Enable RetroArch (.slangp) shader chains via librashader" ON)
 
 #-------------------------------------------------------------------------------
 # Path and lib option

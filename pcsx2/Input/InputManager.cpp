@@ -1875,8 +1875,15 @@ bool InputManager::IsInputSourceEnabled(SettingsInterface& si, InputSourceType t
 template <typename T>
 void InputManager::UpdateInputSourceState(SettingsInterface& si, std::unique_lock<std::mutex>& settings_lock, InputSourceType type)
 {
+	// Read before constructing anything: Initialize() can block indefinitely in a driver call
+	// (SDL's HID enumeration wedges in IOKit on macOS), so the setting has to gate creation.
+	const bool enabled = IsInputSourceEnabled(si, type);
+
 	if (!s_input_sources[static_cast<u32>(type)])
 	{
+		if (!enabled)
+			return;
+
 		std::unique_ptr<InputSource> source = std::make_unique<T>();
 		if (!source->Initialize(si, settings_lock))
 			Console.Error("(InputManager) Source '%s' failed to initialize.", InputSourceToString(type));
@@ -1884,7 +1891,6 @@ void InputManager::UpdateInputSourceState(SettingsInterface& si, std::unique_loc
 		s_input_sources[static_cast<u32>(type)] = std::move(source);
 	}
 
-	const bool enabled = IsInputSourceEnabled(si, type);
 	if (enabled)
 	{
 		if (s_input_sources[static_cast<u32>(type)]->IsInitialized())

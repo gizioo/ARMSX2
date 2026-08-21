@@ -45,6 +45,13 @@ if(USE_LINKED_FFMPEG)
 	target_link_libraries(PCSX2_FLAGS INTERFACE FFMPEG::avcodec FFMPEG::avformat FFMPEG::avutil FFMPEG::swscale FFMPEG::swresample)
 endif()
 
+# On PCSX2_FLAGS so every TU testing the #ifdef agrees. The LIBRA_RUNTIME_* macros are
+# deliberately left to each backend, which defines only the one it needs.
+if(ARMSX2_HAVE_LIBRASHADER)
+	target_compile_definitions(PCSX2_FLAGS INTERFACE ARMSX2_HAS_LIBRASHADER=1)
+	target_link_libraries(PCSX2_FLAGS INTERFACE librashader)
+endif()
+
 if(WIN32)
 	set(MIN_WIN32 0x0A00)
 	target_compile_definitions(PCSX2_FLAGS INTERFACE
@@ -528,6 +535,7 @@ set(pcsx2GSSources
 	GS/GSVector.cpp
 	GS/MultiISA.cpp
 	GS/Renderers/Common/GSDevice.cpp
+	GS/Renderers/Common/GSShaderChainSupport.cpp
 	GS/Renderers/Common/GSDirtyRect.cpp
 	GS/Renderers/Common/GSFunctionMap.cpp
 	# The GPU driver-bug database is keyed on the DRIVER, not the platform: Turnip, PanVK and the
@@ -594,6 +602,7 @@ set(pcsx2GSHeaders
 	GS/Renderers/Common/GSPresentationPolicy.h
 	GS/Renderers/Common/GSRenderer.h
 	GS/Renderers/Common/GSShaderEnums.h
+	GS/Renderers/Common/GSShaderChainSupport.h
 	GS/Renderers/Common/GSSnapshotPolicy.h
 	GS/Renderers/Common/GSTexture.h
 	GS/Renderers/Common/GSVertex.h
@@ -1665,6 +1674,16 @@ function(setup_main_executable target)
 			message(STATUS "Using MoltenVK from ${MOLTENVK_PATH}")
 		else()
 			message(WARNING "MoltenVK not found in path, it will depend on the target system having it.")
+		endif()
+
+		# Same mechanism as MoltenVK above; macdeployqt rewrites the install_name after.
+		# The explicit dependency is needed because cargo produces this behind an IMPORTED target.
+		if(ARMSX2_HAVE_LIBRASHADER)
+			target_sources(${target} PRIVATE "${ARMSX2_LIBRASHADER_DYLIB}")
+			set_source_files_properties("${ARMSX2_LIBRASHADER_DYLIB}" PROPERTIES
+				MACOSX_PACKAGE_LOCATION Frameworks
+				GENERATED TRUE)
+			add_dependencies(${target} librashader_cargo)
 		endif()
 
 		# If they say to skip postprocess bundle, leave the target in but make it so they have
