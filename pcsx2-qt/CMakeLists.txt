@@ -125,6 +125,8 @@ target_sources(pcsx2-qt PRIVATE
 	Settings/GraphicsPostProcessingSettingsTab.ui
 	Settings/GraphicsSettingsHeader.ui
 	Settings/GraphicsSettingsWidget.cpp
+	Settings/ShaderParameterDialog.cpp
+	Settings/ShaderParameterDialog.h
 	Settings/GraphicsSettingsWidget.h
 	Settings/GraphicsSoftwareRenderingSettingsTab.ui
 	Settings/GraphicsTextureReplacementSettingsTab.ui

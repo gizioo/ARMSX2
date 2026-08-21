@@ -275,6 +275,49 @@
     </widget>
    </item>
    <item>
+    <widget class="QGroupBox" name="shaderChainGroup">
+     <property name="title">
+      <string extracomment="&quot;RetroArch&quot; and &quot;slangp&quot; are proper names; leave them as-is.">RetroArch Shader Chain</string>
+     </property>
+     <layout class="QGridLayout" name="shaderChainLayout">
+      <item row="0" column="0" colspan="3">
+       <widget class="QCheckBox" name="shaderChainEnabled">
+        <property name="text">
+         <string>Enable Shader Chain</string>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="0">
+       <widget class="QLabel" name="shaderChainPresetLabel">
+        <property name="text">
+         <string>Preset:</string>
+        </property>
+        <property name="buddy">
+         <cstring>shaderChainPreset</cstring>
+        </property>
+       </widget>
+      </item>
+      <item row="1" column="1">
+       <widget class="QLineEdit" name="shaderChainPreset"/>
+      </item>
+      <item row="1" column="2">
+       <widget class="QToolButton" name="shaderChainBrowse">
+        <property name="text">
+         <string>...</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="1" colspan="2">
+       <widget class="QPushButton" name="shaderChainConfigure">
+        <property name="text">
+         <string>Configure Parameters...</string>
+        </property>
+       </widget>
+      </item>
+     </layout>
+    </widget>
+   </item>
+   <item>
     <spacer name="verticalSpacer">
      <property name="orientation">
       <enum>Qt::Orientation::Vertical</enum>
@@ -300,6 +343,10 @@
   <tabstop>shadeBoostContrast</tabstop>
   <tabstop>shadeBoostGamma</tabstop>
   <tabstop>shadeBoostSaturation</tabstop>
+  <tabstop>shaderChainEnabled</tabstop>
+  <tabstop>shaderChainPreset</tabstop>
+  <tabstop>shaderChainBrowse</tabstop>
+  <tabstop>shaderChainConfigure</tabstop>
  </tabstops>
  <resources/>
  <connections/>

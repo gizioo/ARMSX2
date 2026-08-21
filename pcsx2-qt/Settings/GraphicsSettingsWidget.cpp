@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0+
 
 #include "GraphicsSettingsWidget.h"
+#include "ShaderParameterDialog.h"
 #include "QtUtils.h"
 #include "SettingWidgetBinder.h"
 #include "SettingsWindow.h"
+#include <QtWidgets/QFileDialog>
 #include <QtWidgets/QMessageBox>
 
 #include "pcsx2/Host.h"
@@ -228,6 +230,29 @@ GraphicsSettingsWidget::GraphicsSettingsWidget(SettingsWindow* settings_dialog, 
 
 	connect(m_post.shadeBoost, &QCheckBox::checkStateChanged, this, &GraphicsSettingsWidget::onShadeBoostChanged);
 	onShadeBoostChanged();
+
+	SettingWidgetBinder::BindWidgetToBoolSetting(sif, m_post.shaderChainEnabled, "EmuCore/GS", "ShaderChainEnabled", false);
+	SettingWidgetBinder::BindWidgetToStringSetting(sif, m_post.shaderChainPreset, "EmuCore/GS", "ShaderChainPreset");
+
+	connect(m_post.shaderChainEnabled, &QCheckBox::checkStateChanged, this,
+		&GraphicsSettingsWidget::onShaderChainEnabledChanged);
+	connect(m_post.shaderChainBrowse, &QToolButton::clicked, this, [this]() {
+		const QString path = QFileDialog::getOpenFileName(QtUtils::GetRootWidget(this), tr("Select Shader Preset"),
+			QString(), tr("RetroArch Shader Presets (*.slangp);;All Files (*.*)"));
+		if (path.isEmpty())
+			return;
+
+		// The binder listens on textChanged, which setText emits.
+		m_post.shaderChainPreset->setText(QDir::toNativeSeparators(path));
+	});
+	connect(m_post.shaderChainConfigure, &QPushButton::clicked, this, [this]() {
+		ShaderParameterDialog dialog(m_post.shaderChainPreset->text(), QtUtils::GetRootWidget(this));
+		dialog.exec();
+	});
+	// Configure also needs a preset, so re-gate on path edits too.
+	connect(m_post.shaderChainPreset, &QLineEdit::textChanged, this,
+		&GraphicsSettingsWidget::onShaderChainEnabledChanged);
+	onShaderChainEnabledChanged();
 
 	//////////////////////////////////////////////////////////////////////////
 	// Advanced Settings
@@ -708,6 +733,18 @@ GraphicsSettingsWidget::GraphicsSettingsWidget(SettingsWindow* settings_dialog, 
 
 		dialog()->registerWidgetHelp(m_post.casSharpness, tr("Sharpness"), tr("50%"), tr("Determines the intensity the sharpening effect in CAS post-processing."));
 
+		dialog()->registerWidgetHelp(m_post.shaderChainEnabled, tr("Enable Shader Chain"), tr("Unchecked"),
+			tr("Applies a RetroArch (.slangp) shader chain to the final image. Requires a shader preset and the "
+			   "shader files it references. Vulkan, OpenGL and Metal renderers only."));
+
+		dialog()->registerWidgetHelp(m_post.shaderChainPreset, tr("Shader Preset"), tr("Empty"),
+			tr("Path to a .slangp preset. The shader files the preset references must be present alongside it, "
+			   "because presets refer to them by relative path -- a partial shader collection fails to load."));
+
+		dialog()->registerWidgetHelp(m_post.shaderChainConfigure, tr("Configure Parameters"), tr("N/A"),
+			tr("Adjusts the parameters the shader preset declares. Changes apply live while a game is "
+			   "running, and are not saved with the preset."));
+
 		dialog()->registerWidgetHelp(m_post.shadeBoost, tr("Shade Boost"), tr("Unchecked"),
 			tr("Enables saturation, contrast, and brightness to be adjusted. Values of brightness, saturation, and contrast are at default "
 			   "50."));
@@ -895,6 +932,17 @@ void GraphicsSettingsWidget::onShadeBoostChanged()
 	m_post.shadeBoostContrast->setEnabled(enabled);
 	m_post.shadeBoostGamma->setEnabled(enabled);
 	m_post.shadeBoostSaturation->setEnabled(enabled);
+}
+
+void GraphicsSettingsWidget::onShaderChainEnabledChanged()
+{
+	// getEffectiveBoolValue, not isChecked(): the box is tristate in a per-game dialog.
+	const bool enabled = dialog()->getEffectiveBoolValue("EmuCore/GS", "ShaderChainEnabled", false);
+	m_post.shaderChainPresetLabel->setEnabled(enabled);
+	m_post.shaderChainPreset->setEnabled(enabled);
+	m_post.shaderChainBrowse->setEnabled(enabled);
+	// Parameters can only be enumerated from an actual preset file.
+	m_post.shaderChainConfigure->setEnabled(enabled && !m_post.shaderChainPreset->text().isEmpty());
 }
 
 void GraphicsSettingsWidget::onTextureDumpChanged()
