@@ -307,10 +307,17 @@
         </property>
        </widget>
       </item>
-      <item row="2" column="1" colspan="2">
+      <item row="2" column="1">
        <widget class="QPushButton" name="shaderChainConfigure">
         <property name="text">
          <string>Configure Parameters...</string>
+        </property>
+       </widget>
+      </item>
+      <item row="2" column="2">
+       <widget class="QPushButton" name="shaderChainDownload">
+        <property name="text">
+         <string>Download...</string>
         </property>
        </widget>
       </item>
@@ -347,6 +354,7 @@
   <tabstop>shaderChainPreset</tabstop>
   <tabstop>shaderChainBrowse</tabstop>
   <tabstop>shaderChainConfigure</tabstop>
+  <tabstop>shaderChainDownload</tabstop>
  </tabstops>
  <resources/>
  <connections/>
